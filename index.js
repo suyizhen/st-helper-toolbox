@@ -2,7 +2,8 @@ import { eventSource } from '../../../../script.js';
 import { saveSettingsDebounced } from '../../../../script.js';
 import { power_user } from '../../../power-user.js';
 import { toolboxSettings, validateConfig } from './config.js';
-import { init as initFormat } from './format.js?rev=css-brackets-1';
+import { init as initFormat } from './format.js?rev=frontend-blocks-1';
+import { protectStyleBlocks, protectFrontendBlocks, restoreFrontendBlocks } from './style-protection.mjs?rev=4';
 import { init as initTurn } from './turn.js';
 import { init as initConnect } from './connect.js';
 
@@ -36,7 +37,7 @@ export async function init() {
         <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
       </div>
       <div class="inline-drawer-content" style="padding:8px">
-        <p>格式修复、回复备份、正文提醒与连接辅助。v1.2.0</p>
+        <p>格式修复、回复备份、正文提醒与连接辅助。v1.2.2</p>
         <div data-toolbox-controls></div>
         <p style="font-size:0.9em">格式补全会先备份最新回复；手动备份会更新保存点。恢复包含原文和滑动备选。</p>
         <p style="font-size:0.9em">自动连接还需勾选 API 面板的“自动连接到上次的服务器”。仅在刷新后尝试一次，不重试生成请求。</p>
@@ -50,7 +51,7 @@ export async function init() {
     const controls = section.querySelector('[data-toolbox-controls]');
     const labels = {
         formatRepair: '格式补全与最新回复备份／恢复',
-        repairCss: 'CSS 缺失大括号修复（中间位置需预览确认）',
+        repairCss: 'CSS 格式保护与括号修复（中间位置需预览确认）',
         turnReminder: '本轮正文与结构提醒',
         statusFallback: '状态栏显示兜底',
         proxyAutoConnect: 'Google 反代自动连接补丁',
@@ -118,6 +119,19 @@ export async function init() {
     initTurn();
     initConnect();
     applySettings();
+    try {
+        const { MessageFormatter } = await import('../../../message-formatter.js');
+        MessageFormatter.addHook((text, context) => {
+            const options = toolboxSettings();
+            if (!options.formatRepair || !options.repairCss
+                || context.isUser || context.isSystem || context.isReasoning) return text;
+            return protectStyleBlocks(protectFrontendBlocks(text));
+        }, { stage: MessageFormatter.stage.AFTER_REGEX, order: 999 });
+        MessageFormatter.addHook(restoreFrontendBlocks,
+            { stage: MessageFormatter.stage.AFTER_MARKDOWN, order: 1 });
+    } catch (error) {
+        console.warn('[st-helper-toolbox] Early CSS protection API unavailable.', error);
+    }
     try {
         const { init: initStatus } = await import('./status.js');
         initStatus();

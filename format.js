@@ -3,7 +3,8 @@ import { getContext, extension_settings } from '../../../extensions.js';
 import { css } from '../../../../lib.js';
 import { saveSettingsDebounced } from '../../../../script.js';
 import { repairTags, recoverToolText } from './repair.mjs?rev=generic-tags-1';
-import { installCssRepair } from './css-repair.mjs?rev=css-brackets-1';
+import { installCssRepair } from './css-repair.mjs?rev=style-protection-2';
+import { styleProtectionState } from './style-protection.mjs?rev=4';
 import { createMessageBackup, getMessageBackup, attachMessageBackup, restoreMessageBackup } from './message-backup.mjs?rev=1';
 
 export function init() {
@@ -117,6 +118,8 @@ export function init() {
         if (getContext().chat !== context.chat || context.chat[id] !== message) return;
         const fixedBefore = cssState.repaired;
         const failedBefore = cssState.failed;
+        const protectedBefore = styleProtectionState.protected;
+        const fencesBefore = styleProtectionState.fences;
         // Re-run the existing formatter so CSS inserted by character/preset regexes is checked too.
         cssState.pending.clear();
         cssState.capture = settings.repairCss === true;
@@ -161,6 +164,14 @@ export function init() {
         }
         if (cssState.failed > failedBefore) {
             toastr.warning('检测到 CSS 错误，但未找到能通过解析验证的括号修复候选；没有改写原样式。');
+            return;
+        }
+        if (styleProtectionState.protected > protectedBefore) {
+            toastr.success('已保护 CSS 样式块，避免 Markdown 混入换行或代码块标签；正文未改写。');
+            return;
+        }
+        if (styleProtectionState.fences > fencesBefore) {
+            toastr.success('已保护完整 HTML 前端，避免 Markdown 改写内部脚本和样式；正文未改写。');
             return;
         }
         const recovered = recoverToolText(message.mes);
