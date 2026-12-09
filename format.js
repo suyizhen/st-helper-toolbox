@@ -3,12 +3,20 @@ import { getContext, extension_settings } from '../../../extensions.js';
 import { css } from '../../../../lib.js';
 import { saveSettingsDebounced } from '../../../../script.js';
 import { repairTags, recoverToolText } from './repair.mjs?rev=generic-tags-1';
-import { installCssRepair } from './css-repair.mjs?rev=1';
+import { installCssRepair } from './css-repair.mjs?rev=css-brackets-1';
 import { createMessageBackup, getMessageBackup, attachMessageBackup, restoreMessageBackup } from './message-backup.mjs?rev=1';
 
 export function init() {
     const settings = toolboxSettings();
-    const cssState = installCssRepair(css, () => settings.formatRepair && settings.repairCss === true);
+    const cssState = installCssRepair(css, () => settings.formatRepair && settings.repairCss === true, source => {
+        // Approvals live in the backed-up message, not the shared plugin export.
+        for (const message of getContext().chat ?? []) {
+            const entries = message.extra?.stHelperCssRepairs;
+            const approved = Array.isArray(entries) ? entries.find(item => item?.source === source) : null;
+            if (approved) return approved.repaired;
+        }
+        return null;
+    });
     const anchor = document.querySelector('#nonQRFormItems');
     if (!anchor || document.querySelector('#rp-format-repair-button')) return;
 
@@ -20,7 +28,7 @@ export function init() {
     button.type = 'button';
     button.className = 'menu_button';
     button.textContent = '格式补全';
-    button.title = '补缺失标签，并安全修复 CSS 末尾缺失的大括号；保留正文';
+    button.title = '补缺失标签；安全修复 CSS 末尾括号，预览中间缺失括号的候选；保留正文';
     const backupButton = document.createElement('button');
     backupButton.id = 'rp-message-backup-button';
     backupButton.type = 'button';
@@ -110,13 +118,49 @@ export function init() {
         const fixedBefore = cssState.repaired;
         const failedBefore = cssState.failed;
         // Re-run the existing formatter so CSS inserted by character/preset regexes is checked too.
-        context.updateMessageBlock(id, message);
+        cssState.pending.clear();
+        cssState.capture = settings.repairCss === true;
+        try { context.updateMessageBlock(id, message); }
+        finally { cssState.capture = false; }
+        if (cssState.pending.size) {
+            const pending = [...cssState.pending];
+            const preview = pending.flatMap(([source, candidate], index) => candidate.insertions.map(item => {
+                const before = source.slice(Math.max(0, item.at - 55), item.at);
+                const after = source.slice(item.at, item.at + 70);
+                const line = source.slice(0, item.at).split('\n').length;
+                return `样式 ${index + 1}，第 ${line} 行附近（${item.reason}）：\n${before}【插入 ${item.text.trim()}】${after}`;
+            })).join('\n\n');
+            if (!window.confirm('找到仅插入括号的 CSS 修复候选，已通过解析检查。\n这不保证符合原作者意图；原本有意使用 CSS 嵌套时请取消。\n\n'
+                + preview.slice(0, 3000) + '\n\n是否应用？已保留修改前回复备份。')) return;
+            if (getContext().chat !== context.chat || context.chat[id] !== message) return;
+            const previousExtra = structuredClone(message.extra);
+            setBusy(true);
+            try {
+                const existing = message.extra?.stHelperCssRepairs ?? [];
+                const combined = [...existing.filter(item => !cssState.pending.has(item.source)),
+                    ...pending.map(([source, candidate]) => ({ source, repaired: candidate.repaired }))];
+                if (combined.length > 12) throw new Error('本条样式修复记录超过上限。');
+                message.extra ??= {};
+                message.extra.stHelperCssRepairs = combined;
+                await context.saveChat();
+                context.updateMessageBlock(id, message);
+                toastr.success('已应用 CSS 括号修复，并随本条回复保存。可用“恢复本条”撤回。正文与原样式源未改写。');
+            } catch (error) {
+                message.extra = previousExtra;
+                context.updateMessageBlock(id, message);
+                toastr.error(error.message || 'CSS 修复保存失败，已保留原版本。');
+            } finally {
+                cssState.pending.clear();
+                setBusy(false);
+            }
+            return;
+        }
         if (cssState.repaired > fixedBefore) {
-            toastr.success('已补齐样式末尾缺失的大括号并重新显示。正文未改写；后续显示会沿用此修复。');
+            toastr.success('已应用可验证的 CSS 括号修复并重新显示。正文未改写。');
             return;
         }
         if (cssState.failed > failedBefore) {
-            toastr.warning('检测到 CSS 错误，但不属于能安全补齐的末尾括号缺失；没有改写原样式。');
+            toastr.warning('检测到 CSS 错误，但未找到能通过解析验证的括号修复候选；没有改写原样式。');
             return;
         }
         const recovered = recoverToolText(message.mes);
