@@ -1,0 +1,12 @@
+{
+  "format": "st-helper-toolbox",
+  "version": 1,
+  "settings": {
+    "formatRepair": true,
+    "repairCss": true,
+    "turnReminder": true,
+    "statusFallback": true,
+    "proxyAutoConnect": true,
+    "messageLimit": 5
+  }
+}
